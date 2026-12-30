@@ -11,12 +11,18 @@ const lunch = {
   sections: [{ name: 'Mains', dishes: [{ name: 'Pie', price: 900, allergens: ['milk', 'gluten'], vegetarian: true }] }],
 };
 
+const specials = {
+  title: 'Specials',
+  sections: [{ name: 'Mains', dishes: [{ name: 'Fish & <b>chips</b>', price: 1450, allergens: ['fish', 'gluten'] }] }],
+};
+
 let dir, server, base;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'menus-'));
   writeFileSync(join(dir, 'lunch.json'), JSON.stringify(lunch));
   writeFileSync(join(dir, 'notes.txt'), 'not a menu');
+  writeFileSync(join(dir, 'specials.json'), JSON.stringify(specials));
   server = createApp({ dir });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -117,4 +123,30 @@ test('refuses requests addressed to another host name', async () => {
 
 test('a badly encoded menu name is just not found', async () => {
   assert.equal((await fetch(base + '/api/menus/%E0%A4%A')).status, 404);
+});
+
+test('print page has what the printed menu has', async () => {
+  const res = await fetch(base + '/menus/lunch/print');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/html/);
+  const html = await res.text();
+  assert.match(html, /<h1>Lunch<\/h1>/);
+  assert.match(html, /<h2>Mains<\/h2>/);
+  assert.match(html, /Pie \(v\)/);
+  assert.match(html, /GL MI/);
+  assert.match(html, /£9\.00/);
+  assert.match(html, /Allergens: GL gluten, MI milk/);
+  assert.match(html, /Please tell us about any allergy before you order\./);
+});
+
+test('print page escapes what the kitchen typed', async () => {
+  const html = await (await fetch(base + '/menus/specials/print')).text();
+  assert.match(html, /Fish &amp; &lt;b&gt;chips&lt;\/b&gt;/);
+});
+
+test('print page explains a menu that will not build', async () => {
+  writeFileSync(join(dir, 'broken.json'), JSON.stringify({ title: 'Broken', sections: [{ name: 'A', dishes: [{ name: 'X', price: 1, allergens: ['glutin'] }] }] }));
+  const res = await fetch(base + '/menus/broken/print');
+  assert.equal(res.status, 422);
+  assert.match(await res.text(), /Unknown allergen &quot;glutin&quot;/);
 });

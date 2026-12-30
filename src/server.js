@@ -3,14 +3,11 @@ import { readdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildMenu } from './menu.js';
 import { warnings } from './check.js';
+import { renderMenuHtml } from './render.js';
+import { escape, page } from './html.js';
 
 const MENU_FILE = /^([a-z0-9][a-z0-9-]*)\.json$/;
 
-const escape = (s) =>
-  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-
-const page = (title, body) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape(title)}</title></head><body>${body}</body></html>`;
 
 function menuNames(dir) {
   return readdirSync(dir)
@@ -77,6 +74,18 @@ async function handle(req, send, dir) {
   if (req.method === 'GET' && pathname === '/') {
     const items = menuNames(dir).map((n) => `<li><a href="/menus/${n}">${escape(n)}</a></li>`);
     return send(200, 'text/html; charset=utf-8', page('Menus', `<h1>Menus</h1><ul>${items.join('')}</ul>`));
+  }
+  const print = /^\/menus\/([^/]+)\/print$/.exec(pathname);
+  if (req.method === 'GET' && print) {
+    const file = menuFile(dir, decode(print[1]));
+    if (!file) return send(404, 'text/plain; charset=utf-8', 'No such menu');
+    let menu;
+    try {
+      menu = buildMenu(JSON.parse(readFileSync(file, 'utf8')));
+    } catch (error) {
+      return send(422, 'text/html; charset=utf-8', page('Cannot print', `<h1>This menu can't be printed</h1><p>${escape(error.message)}</p>`));
+    }
+    return send(200, 'text/html; charset=utf-8', renderMenuHtml(menu));
   }
   const api = /^\/api\/menus\/([^/]+)$/.exec(pathname);
   if (api) {

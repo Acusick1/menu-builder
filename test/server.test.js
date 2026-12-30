@@ -1,0 +1,89 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server.js';
+
+const lunch = {
+  title: 'Lunch',
+  sections: [{ name: 'Mains', dishes: [{ name: 'Pie', price: 900, allergens: ['milk', 'gluten'], vegetarian: true }] }],
+};
+
+let dir, server, base;
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'menus-'));
+  writeFileSync(join(dir, 'lunch.json'), JSON.stringify(lunch));
+  writeFileSync(join(dir, 'notes.txt'), 'not a menu');
+  server = createApp({ dir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  server.close();
+  rmSync(dir, { recursive: true });
+});
+
+test('home page lists the menu files', async () => {
+  const res = await fetch(base + '/');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /href="\/menus\/lunch"/);
+  assert.doesNotMatch(html, /notes/);
+});
+
+test('returns a menu file as JSON', async () => {
+  const res = await fetch(base + '/api/menus/lunch');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), lunch);
+});
+
+test('only serves menu files inside the menus directory', async () => {
+  for (const path of ['/api/menus/dinner', '/api/menus/..%2Fsecret', '/api/menus/notes', '/api/menus/%2Fetc%2Fpasswd']) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 404, path);
+  }
+});
+
+const save = (name, body, headers = {}) =>
+  fetch(`${base}/api/menus/${name}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+const onDisk = () => JSON.parse(readFileSync(join(dir, 'lunch.json'), 'utf8'));
+
+test('saves a valid menu to its file and reports warnings', async () => {
+  const edited = {
+    title: 'Lunch',
+    sections: [{ name: 'Mains', dishes: [{ name: 'Fish pie', price: 1250, allergens: ['fish', 'milk'] }] }],
+  };
+  const res = await save('lunch', edited);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { warnings: ['nothing vegetarian on this menu'] });
+  assert.deepEqual(onDisk(), edited);
+  await save('lunch', lunch);
+});
+
+test('refuses an invalid menu with its error and leaves the file alone', async () => {
+  const bad = {
+    title: 'Lunch',
+    sections: [{ name: 'Puddings', dishes: [{ name: 'Ice cream', price: 400, allergens: ['milk'], vegan: true }] }],
+  };
+  const res = await save('lunch', bad);
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: 'Ice cream: marked vegan but contains an animal product' });
+  assert.deepEqual(onDisk(), lunch);
+});
+
+test('refuses a body that is not a menu', async () => {
+  for (const body of ['not json', '[]', '{"title":"Lunch"}', '{"title":"Lunch","sections":[{"name":"Mains"}]}']) {
+    const res = await save('lunch', body);
+    assert.equal(res.status, 400, body);
+    assert.ok((await res.json()).error, body);
+  }
+  assert.deepEqual(onDisk(), lunch);
+});

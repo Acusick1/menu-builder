@@ -150,3 +150,28 @@ test('print page explains a menu that will not build', async () => {
   assert.equal(res.status, 422);
   assert.match(await res.text(), /Unknown allergen &quot;glutin&quot;/);
 });
+
+test('editor page loads the editor for that menu', async () => {
+  const res = await fetch(base + '/menus/lunch');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-menu="lunch"/);
+  assert.match(html, /<script type="module" src="\/editor\.js"><\/script>/);
+  assert.match(html, /href="\/menus\/lunch\/print"/);
+  assert.equal((await fetch(base + '/menus/dinner')).status, 404);
+});
+
+test('editor offers exactly the allergens we declare', async () => {
+  const html = await (await fetch(base + '/menus/lunch')).text();
+  const json = /<script type="application\/json" id="allergens">(.*?)<\/script>/.exec(html)[1];
+  assert.deepEqual(JSON.parse(json), [
+    'celery', 'gluten', 'crustaceans', 'eggs', 'fish', 'lupin', 'milk',
+    'molluscs', 'mustard', 'nuts', 'peanuts', 'sesame', 'soya', 'sulphites',
+  ]);
+});
+
+test('serves the editor script', async () => {
+  const res = await fetch(base + '/editor.js');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /javascript/);
+});

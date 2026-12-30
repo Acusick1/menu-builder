@@ -1,10 +1,38 @@
 import { createServer } from 'node:http';
 import { readdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ALLERGENS } from './allergens.js';
 import { buildMenu } from './menu.js';
 import { warnings } from './check.js';
 import { renderMenuHtml } from './render.js';
 import { escape, page } from './html.js';
+
+const EDITOR_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'public', 'editor.js');
+
+const EDITOR_STYLE = `<style>
+  body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 1rem auto; padding: 0 1rem; }
+  section { border-top: 1px solid #ccc; margin-top: 1rem; }
+  ul { list-style: none; padding: 0; }
+  .dish { border: 1px solid #ddd; border-radius: 4px; padding: 0.5rem; margin: 0.5rem 0; }
+  .dish > div { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+  fieldset { border: none; padding: 0.25rem 0 0; display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+  legend { font-size: 0.85em; color: #555; }
+  .moves { margin-left: auto; }
+  .toolbar { position: sticky; top: 0; background: white; padding: 0.5rem 0; display: flex; gap: 1rem; align-items: center; }
+  .error { color: #b00020; } .warning { color: #8a5300; } .ok { color: #1b6e20; }
+</style>`;
+
+function editorPage(name) {
+  // Inside a <script> block, escape "<" so a value can't end the block early.
+  const allergens = JSON.stringify(Object.keys(ALLERGENS)).replace(/</g, '\\u003c');
+  const body = `<p><a href="/">All menus</a></p>
+<div class="toolbar"><button id="save" type="button">Save</button><a href="/menus/${name}/print">Print</a><div id="status" role="status"></div></div>
+<div id="editor" data-menu="${escape(name)}"></div>
+<script type="application/json" id="allergens">${allergens}</script>
+<script type="module" src="/editor.js"></script>`;
+  return page(`Edit ${name}`, body, EDITOR_STYLE);
+}
 
 const MENU_FILE = /^([a-z0-9][a-z0-9-]*)\.json$/;
 
@@ -74,6 +102,15 @@ async function handle(req, send, dir) {
   if (req.method === 'GET' && pathname === '/') {
     const items = menuNames(dir).map((n) => `<li><a href="/menus/${n}">${escape(n)}</a></li>`);
     return send(200, 'text/html; charset=utf-8', page('Menus', `<h1>Menus</h1><ul>${items.join('')}</ul>`));
+  }
+  if (req.method === 'GET' && pathname === '/editor.js') {
+    return send(200, 'text/javascript; charset=utf-8', readFileSync(EDITOR_SCRIPT));
+  }
+  const edit = /^\/menus\/([^/]+)$/.exec(pathname);
+  if (req.method === 'GET' && edit) {
+    const name = decode(edit[1]);
+    if (!menuFile(dir, name)) return send(404, 'text/plain; charset=utf-8', 'No such menu');
+    return send(200, 'text/html; charset=utf-8', editorPage(name));
   }
   const print = /^\/menus\/([^/]+)\/print$/.exec(pathname);
   if (req.method === 'GET' && print) {

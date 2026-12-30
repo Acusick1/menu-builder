@@ -35,3 +35,7 @@ test('rejects a vegan dish with milk in it', () => {
 test('rejects a misspelt allergen', () => {
   assert.throws(() => makeDish({ name: 'x', price: 1, allergens: ['glutin'] }), /Unknown allergen/);
 });
+
+test('a vegan dish is vegetarian even if the file says otherwise', () => {
+  assert.equal(makeDish({ name: 'Dal', price: 1, vegan: true, vegetarian: false }).vegetarian, true);
+});

@@ -102,6 +102,11 @@ test('refuses a body that is not a menu, saying why in plain words', async () =>
     '{"title":"Lunch","sections":[{"name":"Mains","dishes":[null]}]}': 'Each dish must be an object',
     '{"title":"Lunch","sections":[{"name":"Mains","dishes":[{"name":"Pie","price":1,"allergens":"milk"}]}]}':
       'Pie: allergens must be a list',
+    '{"title":5,"sections":[]}': 'A menu needs a title',
+    '{"title":"Lunch","sections":[{"name":"Mains","dishes":[{"name":5,"price":1}]}]}': 'A dish needs a name',
+    '{"title":"Lunch","sections":[{"name":["Mains"],"dishes":[]}]}': 'Each section needs a name',
+    '{"title":"Lunch","sections":[{"name":"Puds","dishes":[{"name":"Ice","price":1,"allergens":[["milk"]],"vegan":true}]}]}':
+      'Ice: each allergen must be a name',
   };
   for (const [body, error] of Object.entries(cases)) {
     const res = await save('lunch', body);

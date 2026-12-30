@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { createApp } from './app.js';
 
 const dir = process.argv[2] ?? 'menus';
 const port = Number(process.env.PORT ?? 3000);
 
-if (!existsSync(dir)) {
+if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
   console.error(`No menus directory at ${dir}`);
   process.exit(2);
 }

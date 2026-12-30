@@ -144,11 +144,18 @@ function draw() {
 async function save() {
   status.className = '';
   status.textContent = 'Saving…';
-  const res = await fetch(`/api/menus/${name}`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(menu),
-  });
+  let res;
+  try {
+    res = await fetch(`/api/menus/${name}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(menu),
+    });
+  } catch {
+    status.className = 'error';
+    status.textContent = 'Not saved: the menu app is not running. Start it again, then save.';
+    return;
+  }
   const body = await res.json().catch(() => ({ error: `Save failed (${res.status})` }));
   if (!res.ok) {
     status.className = 'error';
@@ -168,8 +175,8 @@ window.addEventListener('beforeunload', (event) => {
   if (dirty) event.preventDefault();
 });
 
-const res = await fetch(`/api/menus/${name}`);
 try {
+  const res = await fetch(`/api/menus/${name}`);
   if (!res.ok) throw new Error(await res.text());
   menu = await res.json();
   if (!Array.isArray(menu.sections)) throw new Error('it has no list of sections');

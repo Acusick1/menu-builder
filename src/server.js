@@ -39,33 +39,63 @@ function saveMenu(file, raw) {
   return found;
 }
 
+// Only answer to names that mean this machine, so a web page on another site
+// can't reach the server through DNS rebinding.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isLocalHost(header = '') {
+  return LOCAL_HOSTS.has(header.replace(/:\d+$/, '').toLowerCase());
+}
+
+function decode(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 export function createApp({ dir }) {
   return createServer(async (req, res) => {
     const send = (status, type, body) => {
       res.writeHead(status, { 'content-type': type });
       res.end(body);
     };
-    const { pathname } = new URL(req.url, 'http://localhost');
-
-    if (req.method === 'GET' && pathname === '/') {
-      const items = menuNames(dir).map((n) => `<li><a href="/menus/${n}">${escape(n)}</a></li>`);
-      return send(200, 'text/html; charset=utf-8', page('Menus', `<h1>Menus</h1><ul>${items.join('')}</ul>`));
+    try {
+      await handle(req, send, dir);
+    } catch (error) {
+      console.error(error);
+      if (!res.headersSent) send(500, 'text/plain; charset=utf-8', 'Something went wrong');
     }
-    const api = /^\/api\/menus\/([^/]+)$/.exec(pathname);
-    if (api) {
-      const file = menuFile(dir, decodeURIComponent(api[1]));
-      if (!file) return send(404, 'text/plain; charset=utf-8', 'No such menu');
-      if (req.method === 'GET') return send(200, 'application/json', readFileSync(file, 'utf8'));
-      if (req.method === 'PUT') {
-        let found;
-        try {
-          found = saveMenu(file, JSON.parse(await readBody(req)));
-        } catch (error) {
-          return send(400, 'application/json', JSON.stringify({ error: error.message }));
-        }
-        return send(200, 'application/json', JSON.stringify({ warnings: found }));
-      }
-    }
-    send(404, 'text/plain; charset=utf-8', 'Not found');
   });
+}
+
+async function handle(req, send, dir) {
+  if (!isLocalHost(req.headers.host)) return send(403, 'text/plain; charset=utf-8', 'Forbidden');
+  const { pathname } = new URL(req.url, 'http://localhost');
+
+  if (req.method === 'GET' && pathname === '/') {
+    const items = menuNames(dir).map((n) => `<li><a href="/menus/${n}">${escape(n)}</a></li>`);
+    return send(200, 'text/html; charset=utf-8', page('Menus', `<h1>Menus</h1><ul>${items.join('')}</ul>`));
+  }
+  const api = /^\/api\/menus\/([^/]+)$/.exec(pathname);
+  if (api) {
+    const file = menuFile(dir, decode(api[1]));
+    if (!file) return send(404, 'text/plain; charset=utf-8', 'No such menu');
+    if (req.method === 'GET') return send(200, 'application/json', readFileSync(file, 'utf8'));
+    if (req.method === 'PUT') {
+      // A cross-site form can't send JSON without the browser asking us first.
+      if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+        return send(415, 'application/json', JSON.stringify({ error: 'Send the menu as JSON' }));
+      }
+      let found;
+      try {
+        found = saveMenu(file, JSON.parse(await readBody(req)));
+      } catch (error) {
+        return send(400, 'application/json', JSON.stringify({ error: error.message }));
+      }
+      return send(200, 'application/json', JSON.stringify({ warnings: found }));
+    }
+  }
+  send(404, 'text/plain; charset=utf-8', 'Not found');
 }

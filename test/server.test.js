@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { request } from 'node:http';
 import { createApp } from '../src/server.js';
 
 const lunch = {
@@ -22,6 +23,7 @@ before(async () => {
 });
 
 after(() => {
+  server.closeAllConnections();
   server.close();
   rmSync(dir, { recursive: true });
 });
@@ -86,4 +88,33 @@ test('refuses a body that is not a menu', async () => {
     assert.ok((await res.json()).error, body);
   }
   assert.deepEqual(onDisk(), lunch);
+});
+
+/** Raw request, so tests can set headers fetch won't let us (like Host). */
+const raw = (method, path, headers = {}, body = '') =>
+  new Promise((resolve, reject) => {
+    const req = request(base + path, { method, headers }, (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+
+test('refuses saves that a web page on another site could send', async () => {
+  const res = await save('lunch', lunch, { 'content-type': 'text/plain' });
+  assert.equal(res.status, 415);
+  assert.deepEqual(onDisk(), lunch);
+});
+
+test('refuses requests addressed to another host name', async () => {
+  const res = await raw('GET', '/api/menus/lunch', { host: 'evil.example' });
+  assert.equal(res.status, 403);
+  const ok = await raw('GET', '/api/menus/lunch', { host: 'localhost' });
+  assert.equal(ok.status, 200);
+});
+
+test('a badly encoded menu name is just not found', async () => {
+  assert.equal((await fetch(base + '/api/menus/%E0%A4%A')).status, 404);
 });

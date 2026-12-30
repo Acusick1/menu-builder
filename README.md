@@ -17,6 +17,17 @@ For a front of house list of what someone can eat:
 
     node src/cli.js menus/lunch.json --without milk,eggs
 
+## Edit and print in the browser
+
+    npm start
+
+Then open http://localhost:3000/. It edits the menu files in `menus/`
+(or `npm start -- other/dir`, and `PORT=4000 npm start` for another port).
+Saving checks the menu with the same rules as the build, and won't write a menu
+that would fail. Each menu has a print page for the browser's print dialog.
+
+It only listens on this computer: there are no logins yet.
+
 ## Tests
 
     npm test

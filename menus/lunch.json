@@ -1,0 +1,16 @@
+{
+  "title": "Lunch",
+  "sections": [
+    {
+      "name": "Soups",
+      "dishes": [{ "name": "Tomato and lentil", "price": 550, "allergens": ["celery"], "vegan": true }]
+    },
+    {
+      "name": "Mains",
+      "dishes": [
+        { "name": "Smoked haddock tart", "price": 950, "allergens": ["fish", "gluten", "milk", "eggs"] },
+        { "name": "Squash risotto", "price": 900, "allergens": ["milk", "celery", "sulphites"], "vegetarian": true }
+      ]
+    }
+  ]
+}

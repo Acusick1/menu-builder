@@ -1,10 +1,10 @@
-import { test, before, after } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
-import { createApp } from '../src/server.js';
+import { createApp } from '../src/app.js';
 
 const lunch = {
   title: 'Lunch',
@@ -16,10 +16,13 @@ const specials = {
   sections: [{ name: 'Mains', dishes: [{ name: 'Fish & <b>chips</b>', price: 1450, allergens: ['fish', 'gluten'] }] }],
 };
 
-let dir, server, base;
+let dir, outside, server, base;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'menus-'));
+  outside = mkdtempSync(join(tmpdir(), 'outside-'));
+  writeFileSync(join(outside, 'secret.json'), JSON.stringify(lunch));
+  symlinkSync(join(outside, 'secret.json'), join(dir, 'linked.json'));
   writeFileSync(join(dir, 'lunch.json'), JSON.stringify(lunch));
   writeFileSync(join(dir, 'notes.txt'), 'not a menu');
   writeFileSync(join(dir, 'specials.json'), JSON.stringify(specials));
@@ -28,10 +31,14 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
+// Every test starts from the same lunch menu, whatever the last one saved.
+beforeEach(() => writeFileSync(join(dir, 'lunch.json'), JSON.stringify(lunch)));
+
 after(() => {
   server.closeAllConnections();
   server.close();
   rmSync(dir, { recursive: true });
+  rmSync(outside, { recursive: true });
 });
 
 test('home page lists the menu files', async () => {
@@ -40,6 +47,7 @@ test('home page lists the menu files', async () => {
   const html = await res.text();
   assert.match(html, /href="\/menus\/lunch"/);
   assert.doesNotMatch(html, /notes/);
+  assert.doesNotMatch(html, /linked/);
 });
 
 test('returns a menu file as JSON', async () => {
@@ -49,7 +57,7 @@ test('returns a menu file as JSON', async () => {
 });
 
 test('only serves menu files inside the menus directory', async () => {
-  for (const path of ['/api/menus/dinner', '/api/menus/..%2Fsecret', '/api/menus/notes', '/api/menus/%2Fetc%2Fpasswd']) {
+  for (const path of ['/api/menus/linked', '/api/menus/lunch/print', '/menus/linked', '/menus/linked/print', '/api/menus/dinner', '/api/menus/..%2Fsecret', '/api/menus/notes', '/api/menus/%2Fetc%2Fpasswd']) {
     const res = await fetch(base + path);
     assert.equal(res.status, 404, path);
   }
@@ -73,7 +81,6 @@ test('saves a valid menu to its file and reports warnings', async () => {
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { warnings: ['nothing vegetarian on this menu'] });
   assert.deepEqual(onDisk(), edited);
-  await save('lunch', lunch);
 });
 
 test('refuses an invalid menu with its error and leaves the file alone', async () => {
@@ -87,12 +94,28 @@ test('refuses an invalid menu with its error and leaves the file alone', async (
   assert.deepEqual(onDisk(), lunch);
 });
 
-test('refuses a body that is not a menu', async () => {
-  for (const body of ['not json', '[]', '{"title":"Lunch"}', '{"title":"Lunch","sections":[{"name":"Mains"}]}']) {
+test('refuses a body that is not a menu, saying why in plain words', async () => {
+  const cases = {
+    '[]': 'A menu must be an object',
+    '{"title":"Lunch"}': 'A menu needs a list of sections',
+    '{"title":"Lunch","sections":[{"name":"Mains"}]}': 'Each section needs a list of dishes',
+    '{"title":"Lunch","sections":[{"name":"Mains","dishes":[null]}]}': 'Each dish must be an object',
+    '{"title":"Lunch","sections":[{"name":"Mains","dishes":[{"name":"Pie","price":1,"allergens":"milk"}]}]}':
+      'Pie: allergens must be a list',
+  };
+  for (const [body, error] of Object.entries(cases)) {
     const res = await save('lunch', body);
     assert.equal(res.status, 400, body);
-    assert.ok((await res.json()).error, body);
+    assert.deepEqual(await res.json(), { error }, body);
   }
+  const res = await save('lunch', 'not json');
+  assert.equal(res.status, 400);
+  assert.deepEqual(onDisk(), lunch);
+});
+
+test('refuses a save too big to be a menu', async () => {
+  const res = await save('lunch', JSON.stringify({ title: 'x'.repeat(2_000_000), sections: [] }));
+  assert.equal(res.status, 413);
   assert.deepEqual(onDisk(), lunch);
 });
 
@@ -144,7 +167,8 @@ test('print page escapes what the kitchen typed', async () => {
   assert.match(html, /Fish &amp; &lt;b&gt;chips&lt;\/b&gt;/);
 });
 
-test('print page explains a menu that will not build', async () => {
+test('print page explains a menu that will not build', async (t) => {
+  t.after(() => rmSync(join(dir, 'broken.json')));
   writeFileSync(join(dir, 'broken.json'), JSON.stringify({ title: 'Broken', sections: [{ name: 'A', dishes: [{ name: 'X', price: 1, allergens: ['glutin'] }] }] }));
   const res = await fetch(base + '/menus/broken/print');
   assert.equal(res.status, 422);

@@ -12,7 +12,7 @@ let dirty = false;
 const pounds = (pence) => (Number.isInteger(pence) ? (pence / 100).toFixed(2) : String(pence ?? ''));
 
 // Whole pounds and pence only. Anything else is sent as typed, and the server refuses it with the dish's name.
-function pence(text) {
+function parsePrice(text) {
   const t = text.trim().replace(/^£/, '');
   return /^\d+(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : t;
 }
@@ -23,7 +23,7 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function changed() {
+function markUnsaved() {
   dirty = true;
   status.className = '';
   status.textContent = 'Unsaved changes';
@@ -33,16 +33,18 @@ function input(label, value, onInput, props = {}) {
   const field = el('input', { value, ...props });
   field.addEventListener('input', () => {
     onInput(field.value);
-    changed();
+    markUnsaved();
   });
   return el('label', {}, `${label} `, field);
 }
 
-function checkbox(label, checked, onChange) {
-  const box = el('input', { type: 'checkbox', checked });
+/** A tickbox. Pass redraw when ticking it can change other boxes. */
+function checkbox(label, checked, onChange, { disabled = false, redraw = false } = {}) {
+  const box = el('input', { type: 'checkbox', checked, disabled });
   box.addEventListener('change', () => {
     onChange(box.checked);
-    changed();
+    markUnsaved();
+    if (redraw) draw();
   });
   return el('label', { className: 'check' }, box, ` ${label}`);
 }
@@ -51,7 +53,7 @@ function button(label, onClick, props = {}) {
   const b = el('button', { type: 'button', textContent: label, ...props });
   b.addEventListener('click', () => {
     onClick();
-    changed();
+    markUnsaved();
     draw();
   });
   return b;
@@ -69,16 +71,38 @@ function moveButtons(list, i, what) {
   );
 }
 
-function flag(dish, key, on) {
+function setFlag(dish, key, on) {
   if (on) dish[key] = true;
   else delete dish[key];
+}
+
+// A vegan dish is vegetarian too (as in dish.js), so the vegetarian box is ticked
+// and locked while vegan is ticked. Unticking vegan leaves the dish vegetarian.
+function dietBoxes(dish) {
+  const vegan = Boolean(dish.vegan);
+  return [
+    checkbox('vegetarian', vegan || Boolean(dish.vegetarian), (on) => setFlag(dish, 'vegetarian', on), {
+      disabled: vegan,
+    }),
+    checkbox(
+      'vegan',
+      vegan,
+      (on) => {
+        setFlag(dish, 'vegan', on);
+        setFlag(dish, 'vegetarian', !on);
+      },
+      { redraw: true },
+    ),
+  ];
 }
 
 function dishRow(dishes, i) {
   const dish = dishes[i];
   dish.allergens ??= [];
-  const allergens = ALLERGENS.map((a) =>
-    checkbox(a, dish.allergens.includes(a), (on) => {
+  // Show any allergen the file has that we don't recognise, so it can be unticked.
+  const unknown = dish.allergens.filter((a) => !ALLERGENS.includes(a));
+  const allergens = [...ALLERGENS, ...unknown].map((a) =>
+    checkbox(ALLERGENS.includes(a) ? a : `${a} (not recognised)`, dish.allergens.includes(a), (on) => {
       dish.allergens = on ? [...dish.allergens, a] : dish.allergens.filter((x) => x !== a);
     }),
   );
@@ -89,9 +113,8 @@ function dishRow(dishes, i) {
       'div',
       {},
       input('Dish', dish.name ?? '', (v) => (dish.name = v), { size: 30 }),
-      input('£', pounds(dish.price), (v) => (dish.price = pence(v)), { size: 6, inputMode: 'decimal' }),
-      checkbox('vegetarian', Boolean(dish.vegetarian ?? dish.vegan), (on) => flag(dish, 'vegetarian', on)),
-      checkbox('vegan', Boolean(dish.vegan), (on) => flag(dish, 'vegan', on)),
+      input('£', pounds(dish.price), (v) => (dish.price = parsePrice(v)), { size: 6, inputMode: 'decimal' }),
+      ...dietBoxes(dish),
       moveButtons(dishes, i, 'dish'),
     ),
     el('fieldset', {}, el('legend', { textContent: 'Allergens' }), ...allergens),
@@ -146,6 +169,13 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 const res = await fetch(`/api/menus/${name}`);
-menu = await res.json();
-menu.sections ??= [];
-draw();
+try {
+  if (!res.ok) throw new Error(await res.text());
+  menu = await res.json();
+  if (!Array.isArray(menu.sections)) throw new Error('it has no list of sections');
+  draw();
+} catch (error) {
+  status.className = 'error';
+  status.textContent = `Can't open this menu: ${error.message}`;
+  document.querySelector('#save').disabled = true;
+}
